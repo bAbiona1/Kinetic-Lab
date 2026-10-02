@@ -881,14 +881,26 @@ export default function KineticShop() {
                 <CheckCircle2 className="h-7 w-7" />
               </div>
               <div>
-                <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Confirmed receipt</p>
-                <h1 className="mt-1 text-2xl font-semibold tracking-tight">Transaction Dispatched</h1>
+                <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Order update</p>
+                <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+                  {lastOrder.savedToDatabase ? "Order received" : "Checkout complete"}
+                </h1>
+                <p className="mt-2 text-sm text-zinc-500">
+                  {lastOrder.savedToDatabase
+                    ? "Your order has been recorded. Keep this reference for your records."
+                    : "Checkout finished, but we could not save your order. Keep this reference."}
+                </p>
                 <p className="mt-2 font-mono text-[11px] text-zinc-400">ORDER REF #{lastOrder.orderNumber}</p>
               </div>
               <div className="space-y-2 rounded-2xl bg-surface p-4 text-left font-mono text-[12px]">
                 <p><strong>Customer:</strong> {lastOrder.fullName}</p>
-                <p><strong>Database:</strong> {lastOrder.savedToDatabase ? "Order and items saved." : "Order could not be fully saved; checkout continued."}</p>
-                <p><strong>Email:</strong> {lastOrder.emailSent ? "Confirmation accepted for dispatch." : "Confirmation could not be dispatched."}</p>
+                <p><strong>Order record:</strong> {lastOrder.savedToDatabase ? "Order and items saved." : "Order could not be fully saved."}</p>
+                <p>
+                  <strong>Email confirmation:</strong>{" "}
+                  {lastOrder.emailSent
+                    ? `Queued for ${lastOrder.email}.`
+                    : `Could not be sent to ${lastOrder.email}. Check the address or try again later.`}
+                </p>
                 <p><strong>Total:</strong> ${lastOrder.totalAmount.toFixed(2)}</p>
               </div>
               <button
