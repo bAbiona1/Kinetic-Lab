@@ -51,7 +51,7 @@ The seed script inserts the products from `scripts/seed.ts`; avoid rerunning it 
 
 ## iOS app and Expo Go
 
-The Expo/React Native app is in [`mobile/`](mobile/). It reads the same Supabase URL and anon key from the root `.env.local` for local development; the launcher exposes only those public client values to the Expo bundle and never uses the service-role key.
+The Expo/React Native app is in [`mobile/`](mobile/). Its ignored `mobile/.env` file must define `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` for the same Supabase project as the website. Keep service-role and other server keys out of this file; Expo public variables are included in the client bundle.
 
 From the repository root in PowerShell, start the tunnel-backed dev server with `Set-Location .\mobile; npm run start:tunnel`. Install Expo Go on the iPhone, scan the QR code, and keep the development server running. If the iPhone and development computer are on the same Wi-Fi, `npm run start:lan` can be used instead.
 
