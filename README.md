@@ -37,6 +37,10 @@ The storefront reads product records from `public.products`. The expected fields
 
 To create the checkout tables, run [`supabase/migrations/02_orders.sql`](supabase/migrations/02_orders.sql) in the Supabase SQL Editor. This creates `orders` and `order_items` with row-level security enabled. The migration grants public insert access for checkout and limits public reads to non-customer-contact columns. SQL migrations are not applied automatically by the application.
 
+To enable carts shared between the website and mobile app, run [`supabase/migrations/03_cart_items.sql`](supabase/migrations/03_cart_items.sql) in the Supabase SQL Editor after the `products` table exists. It stores each signed-in user's product quantities, restricts access to that user's rows, and adds the table to Supabase Realtime. Removed cart lines are marked with `removed_at` so clients can sync removals as RLS-protected updates. Guest carts remain client-side until the user signs in and the clients merge them.
+
+If you already ran an earlier version of `03_cart_items.sql`, run the current complete file again to add `removed_at`; the migration is safe to rerun.
+
 To seed four sample apparel products, run this from the project root in PowerShell:
 
 ```powershell
@@ -44,6 +48,14 @@ $env:TS_NODE_COMPILER_OPTIONS='{"module":"CommonJS","moduleResolution":"node"}';
 ```
 
 The seed script inserts the products from `scripts/seed.ts`; avoid rerunning it because the product SKUs are unique.
+
+## iOS app and Expo Go
+
+The Expo/React Native app is in [`mobile/`](mobile/). It reads the same Supabase URL and anon key from the root `.env.local` for local development; the launcher exposes only those public client values to the Expo bundle and never uses the service-role key.
+
+From the repository root in PowerShell, start the tunnel-backed dev server with `Set-Location .\mobile; npm run start:tunnel`. Install Expo Go on the iPhone, scan the QR code, and keep the development server running. If the iPhone and development computer are on the same Wi-Fi, `npm run start:lan` can be used instead.
+
+For Google sign-in in Expo Go, temporarily add `exp://**` to Supabase Authentication > URL Configuration > Redirect URLs. Expo Go generates a development callback URL; the app creates it dynamically. Remove the broad development redirect after testing if it is no longer needed. The app uses the existing Google provider and stores the Supabase session in iOS Keychain via SecureStore. Sign in with the same Google account as the website and verify cart additions, quantity changes, and removals in both directions.
 
 ## Email delivery
 

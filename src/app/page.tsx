@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useSyncExternalStore } from "react";
-import { createClient } from "@supabase/supabase-js";
+import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import { createClient, type User } from "@supabase/supabase-js";
 import {
   ShoppingBag,
   ArrowRight,
@@ -39,10 +39,21 @@ interface CartItem extends Product {
   quantity: number;
 }
 
+interface OrderSummary {
+  orderNumber: string;
+  fullName: string;
+  email: string;
+  totalAmount: number;
+  items: CartItem[];
+  savedToDatabase: boolean;
+  emailSent: boolean;
+}
+
 type ProductSort = "featured" | "price-asc" | "price-desc" | "newest";
 
 const wishlistStorageKey = "kinetic-wishlist";
 const wishlistChangeEvent = "kinetic-wishlist-change";
+const guestCartStorageKey = "kinetic-guest-cart";
 
 function subscribeToWishlist(onChange: () => void) {
   window.addEventListener(wishlistChangeEvent, onChange);
@@ -74,15 +85,43 @@ function parseWishlist(snapshot: string) {
   }
 }
 
+function parseGuestCart(snapshot: string): CartItem[] {
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is CartItem =>
+      item !== null &&
+      typeof item === "object" &&
+      typeof item.id === "string" &&
+      typeof item.sku === "string" &&
+      typeof item.name === "string" &&
+      typeof item.category === "string" &&
+      typeof item.price === "number" &&
+      typeof item.description === "string" &&
+      typeof item.image_url === "string" &&
+      typeof item.stock === "number" &&
+      typeof item.quantity === "number" &&
+      Number.isInteger(item.quantity) &&
+      item.quantity > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
 export default function KineticShop() {
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [productsLoadError, setProductsLoadError] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const cartRef = useRef<CartItem[]>([]);
+  const cartInitUserRef = useRef<string | null>(null);
+  const [cartUserId, setCartUserId] = useState<string | null>(null);
+  const [cartHydrated, setCartHydrated] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [currentView, setCurrentView] = useState<"shop" | "checkout" | "success" | "contributors">("shop");
-  const [lastOrder, setLastOrder] = useState<any>(null);
+  const [lastOrder, setLastOrder] = useState<OrderSummary | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedProductSku, setSelectedProductSku] = useState<string | null>(null);
   const [selectedQuantity, setSelectedQuantity] = useState(1);
@@ -103,6 +142,19 @@ export default function KineticShop() {
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
 
+  const replaceCart = (nextCart: CartItem[]) => {
+    cartRef.current = nextCart;
+    setCart(nextCart);
+    if (!cartUserId) {
+      try {
+        window.localStorage.setItem(guestCartStorageKey, JSON.stringify(nextCart));
+      } catch (error) {
+        console.error("Could not save guest cart:", error);
+        setToastMessage("Cart could not be saved in this browser.");
+      }
+    }
+  };
+
   useEffect(() => {
     async function loadData() {
       try {
@@ -115,21 +167,206 @@ export default function KineticShop() {
       } finally {
         setIsLoadingProducts(false);
       }
-
-      try {
-        const { data: authData } = await supabase.auth.getUser();
-        if (authData?.user) {
-          setUser(authData.user);
-          setEmail(authData.user.email || "");
-          setFullName(authData.user.user_metadata?.full_name || "");
-        }
-      } catch (error) {
-        console.error("Could not load the signed-in user:", error);
-      }
     }
 
     void loadData();
   }, []);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      try {
+        const savedCart = window.localStorage.getItem(guestCartStorageKey);
+        const guestCart = savedCart ? parseGuestCart(savedCart) : [];
+        cartRef.current = guestCart;
+        setCart(guestCart);
+      } catch (error) {
+        console.error("Could not load guest cart:", error);
+        setToastMessage("Saved cart could not be loaded in this browser.");
+      } finally {
+        setCartHydrated(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  useEffect(() => {
+    if (!cartHydrated) return;
+
+    const mergeGuestCart = async (userId: string) => {
+      const guestCart = cartRef.current;
+      if (guestCart.length === 0) return;
+
+      const { data: existingRows, error: existingError } = await supabase
+        .from("cart_items")
+        .select("product_id, quantity")
+        .eq("user_id", userId)
+        .is("removed_at", null);
+      if (existingError) throw existingError;
+
+      const guestProductIds = guestCart.map((item) => item.id);
+      const { data: currentProducts, error: productsError } = await supabase
+        .from("products")
+        .select("*")
+        .in("id", guestProductIds);
+      if (productsError) throw productsError;
+
+      const existingQuantityById = new Map(
+        (existingRows ?? []).map((row) => [row.product_id, row.quantity]),
+      );
+      const currentProductById = new Map(
+        ((currentProducts ?? []) as Product[]).map((product) => [product.id, product]),
+      );
+      const mergedRows = guestCart.flatMap((item) => {
+        const product = currentProductById.get(item.id);
+        if (!product || product.stock <= 0) return [];
+        return [{
+          user_id: userId,
+          product_id: product.id,
+          quantity: Math.min(
+            product.stock,
+            (existingQuantityById.get(product.id) ?? 0) + item.quantity,
+          ),
+        }];
+      });
+
+      if (mergedRows.length > 0) {
+        const { error } = await supabase
+          .from("cart_items")
+          .upsert(mergedRows, { onConflict: "user_id,product_id" });
+        if (error) throw error;
+      }
+
+      window.localStorage.removeItem(guestCartStorageKey);
+      cartRef.current = [];
+      setCart([]);
+    };
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      const signedInUser = session?.user ?? null;
+      setUser(signedInUser);
+      if (signedInUser) {
+        setEmail(signedInUser.email || "");
+        setFullName(signedInUser.user_metadata?.full_name || "");
+        if (cartInitUserRef.current === signedInUser.id) return;
+        if (cartInitUserRef.current && cartInitUserRef.current !== signedInUser.id) {
+          cartRef.current = [];
+          setCart([]);
+          try {
+            window.localStorage.removeItem(guestCartStorageKey);
+          } catch (error) {
+            console.error("Could not clear the previous account cart:", error);
+          }
+        }
+        cartInitUserRef.current = signedInUser.id;
+        window.setTimeout(() => {
+          void (async () => {
+            try {
+              await mergeGuestCart(signedInUser.id);
+              if (cartInitUserRef.current === signedInUser.id) {
+                setCartUserId(signedInUser.id);
+              }
+            } catch (error) {
+              console.error("Could not merge guest cart:", error);
+              setToastMessage("Your saved cart could not be merged. Please try again.");
+              if (cartInitUserRef.current === signedInUser.id) {
+                setCartUserId(signedInUser.id);
+              }
+            }
+          })();
+        }, 0);
+      } else if (event === "SIGNED_OUT") {
+        cartInitUserRef.current = null;
+        setCartUserId(null);
+        cartRef.current = [];
+        setCart([]);
+        try {
+          window.localStorage.removeItem(guestCartStorageKey);
+        } catch (error) {
+          console.error("Could not clear the signed-out cart:", error);
+        }
+      }
+    });
+
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
+  }, [cartHydrated]);
+
+  useEffect(() => {
+    if (!cartUserId) return;
+
+    let isActive = true;
+    const loadAccountCart = async () => {
+      const { data: rows, error: cartError } = await supabase
+        .from("cart_items")
+        .select("product_id, quantity")
+        .eq("user_id", cartUserId)
+        .is("removed_at", null);
+      if (cartError) throw cartError;
+
+      const productIds = (rows ?? []).map((row) => row.product_id);
+      if (productIds.length === 0) {
+        if (isActive) {
+          cartRef.current = [];
+          setCart([]);
+        }
+        return;
+      }
+
+      const { data: dbProducts, error: productsError } = await supabase
+        .from("products")
+        .select("*")
+        .in("id", productIds);
+      if (productsError) throw productsError;
+
+      const productById = new Map(
+        ((dbProducts ?? []) as Product[]).map((product) => [product.id, product]),
+      );
+      const nextCart = (rows ?? []).flatMap((row) => {
+        const product = productById.get(row.product_id);
+        if (!product) return [];
+        return [{ ...product, quantity: Math.min(product.stock, row.quantity) }];
+      }).filter((item) => item.quantity > 0);
+      if (isActive) {
+        cartRef.current = nextCart;
+        setCart(nextCart);
+      }
+    };
+
+    void loadAccountCart().catch((error: unknown) => {
+      console.error("Could not load account cart:", error);
+      setToastMessage("Your saved cart could not be loaded. Please try again.");
+    });
+
+    const channel = supabase
+      .channel(`cart-items:${cartUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "cart_items",
+          filter: `user_id=eq.${cartUserId}`,
+        },
+        () => {
+          void loadAccountCart().catch((error: unknown) => {
+            console.error("Could not refresh account cart:", error);
+            setToastMessage("Your cart could not be refreshed.");
+          });
+        },
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.error(`Cart realtime subscription failed: ${status}`);
+          setToastMessage("Live cart sync is unavailable. Reconnecting may help.");
+        }
+      });
+
+    return () => {
+      isActive = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [cartUserId]);
 
   useEffect(() => {
     const syncProductRoute = () => {
@@ -218,17 +455,55 @@ export default function KineticShop() {
   };
 
   const handleGoogleSignIn = async () => {
-    await supabase.auth.signInWithOAuth({
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
         redirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
       },
     });
+    if (error) {
+      console.error("Could not start Google sign-in:", error);
+      setToastMessage("Google sign-in could not be started.");
+    }
   };
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error("Could not sign out:", error);
+      setToastMessage("Sign-out failed. Please try again.");
+    }
+  };
+
+  const saveAccountCartItem = async (item: CartItem) => {
+    if (!cartUserId) return;
+    const { error } = await supabase.from("cart_items").upsert(
+      {
+        user_id: cartUserId,
+        product_id: item.id,
+        quantity: item.quantity,
+        removed_at: null,
+      },
+      { onConflict: "user_id,product_id" },
+    );
+    if (error) {
+      console.error("Could not sync cart item:", error);
+      setToastMessage("Cart changes could not be synced. Please try again.");
+    }
+  };
+
+  const removeAccountCartItem = async (productId: string) => {
+    if (!cartUserId) return;
+    const { error } = await supabase
+      .from("cart_items")
+      .update({ removed_at: new Date().toISOString() })
+      .eq("user_id", cartUserId)
+      .eq("product_id", productId)
+      .is("removed_at", null);
+    if (error) {
+      console.error("Could not remove synced cart item:", error);
+      setToastMessage("Cart changes could not be synced. Please try again.");
+    }
   };
 
   const addToCart = (product: Product, quantity = 1) => {
@@ -237,32 +512,33 @@ export default function KineticShop() {
       return;
     }
 
-    setCart((prev) => {
-      const existing = prev.find((item) => item.id === product.id);
-      if (existing) {
-        return prev.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: Math.min(product.stock, item.quantity + quantity) }
-            : item
-        );
-      }
-      return [...prev, { ...product, quantity: Math.min(product.stock, quantity) }];
-    });
+    const existing = cartRef.current.find((item) => item.id === product.id);
+    const nextItem = {
+      ...product,
+      quantity: Math.min(product.stock, (existing?.quantity ?? 0) + quantity),
+    };
+    const nextCart = existing
+      ? cartRef.current.map((item) => item.id === product.id ? nextItem : item)
+      : [...cartRef.current, nextItem];
+    replaceCart(nextCart);
+    void saveAccountCartItem(nextItem);
     setToastMessage(`${product.name} added to cart.`);
   };
 
   const updateQuantity = (id: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = Math.min(item.stock, item.quantity + delta);
-            return newQty > 0 ? { ...item, quantity: newQty } : null;
-          }
-          return item;
-        })
-        .filter(Boolean) as CartItem[]
-    );
+    const currentItem = cartRef.current.find((item) => item.id === id);
+    if (!currentItem) return;
+    const quantity = Math.min(currentItem.stock, currentItem.quantity + delta);
+    const nextCart = quantity > 0
+      ? cartRef.current.map((item) => item.id === id ? { ...item, quantity } : item)
+      : cartRef.current.filter((item) => item.id !== id);
+    replaceCart(nextCart);
+    if (quantity > 0) {
+      const updatedItem = nextCart.find((item) => item.id === id);
+      if (updatedItem) void saveAccountCartItem(updatedItem);
+    } else {
+      void removeAccountCartItem(id);
+    }
   };
 
   const subtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
@@ -362,7 +638,18 @@ export default function KineticShop() {
         savedToDatabase: orderSaved && orderItemsSaved,
         emailSent,
       });
-      setCart([]);
+      replaceCart([]);
+      if (cartUserId) {
+        const { error } = await supabase
+          .from("cart_items")
+          .update({ removed_at: new Date().toISOString() })
+          .eq("user_id", cartUserId)
+          .is("removed_at", null);
+        if (error) {
+          console.error("Could not clear synced cart after checkout:", error);
+          setToastMessage("Order placed, but the saved cart could not be cleared.");
+        }
+      }
       setCurrentView("success");
     } catch (err) {
       console.error("Order processing error:", err);
