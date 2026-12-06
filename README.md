@@ -4,6 +4,8 @@
 
 Kinetic Lab combines a Next.js web storefront and an Expo mobile application with a shared Supabase backend. The project explores a consistent shopping experience across devices, from product discovery to account-based cart synchronization and web checkout.
 
+**[Live storefront](https://kinetic-lab-azure.vercel.app/)**
+
 ## Key features
 
 - Product catalogue, category filtering, search and product details.
