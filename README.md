@@ -41,6 +41,32 @@ flowchart TD
 
 The shared cart uses a composite user/product key and row-level security to isolate each account's items. A removal timestamp allows clients to synchronize deleted cart lines through update events. The website merges guest cart items on sign-in; the mobile client subscribes to account cart changes.
 
+## Application walkthrough
+
+### Storefront
+
+Browse the technical apparel collection.
+
+![Storefront](docs/assets/storefront.png)
+
+### Product details
+
+Inspect product information and availability.
+
+![Product details](docs/assets/product.png)
+
+### Shopping cart
+
+Review quantities and delivery costs.
+
+![Shopping cart](docs/assets/cart.png)
+
+### Checkout
+
+Enter shipping details and review the order summary.
+
+![Checkout](docs/assets/checkout.png)
+
 ## Scope and verification
 
 The repository contains a functional implementation of the storefront and mobile cart flows, but this documentation review did not execute builds, live synchronization or email delivery. Checkout is an order-submission flow; integrated payment processing is not established by the reviewed code. Production use requires further validation of order integrity, email abuse prevention and database policies.
