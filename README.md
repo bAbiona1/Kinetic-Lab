@@ -1,6 +1,51 @@
-# KINETIC LAB
+# Kinetic Lab
 
-KINETIC LAB is a technical apparel storefront built with Next.js and Supabase. Browse the product archive, filter and search items, save favorites in the browser, view product details, and place checkout orders with email confirmation through Mailgun.
+**Cross-platform technical apparel storefront with synchronized shopping carts.**
+
+Kinetic Lab combines a Next.js web storefront and an Expo mobile application with a shared Supabase backend. The project explores a consistent shopping experience across devices, from product discovery to account-based cart synchronization and web checkout.
+
+## Key features
+
+- Product catalogue, category filtering, search and product details.
+- Browser-based wishlist and guest cart.
+- Google sign-in and account-based cart synchronization across web and mobile.
+- Realtime quantity updates and synchronized cart removals.
+- Web checkout, order persistence and Mailgun confirmation emails.
+
+## Architecture
+
+```mermaid
+flowchart TD
+ W[Next.js web storefront] --> A[Supabase Auth]
+ M[Expo mobile app] --> A
+ W <--> D[Supabase PostgreSQL]
+ M <--> D
+ D --> R[Realtime cart updates]
+ R --> W
+ R --> M
+ W --> S[Next.js server action]
+ S --> E[Mailgun confirmation email]
+```
+
+| Layer | Technologies |
+| --- | --- |
+| Web | Next.js, React, TypeScript, Tailwind CSS |
+| Mobile | Expo, React Native, TypeScript |
+| Data and authentication | Supabase, PostgreSQL, Google OAuth |
+| Synchronization | Supabase Realtime, user-scoped row-level security |
+| Email | Mailgun |
+
+## Implementation highlights
+
+The shared cart uses a composite user/product key and row-level security to isolate each account's items. A removal timestamp allows clients to synchronize deleted cart lines through update events. The website merges guest cart items on sign-in; the mobile client subscribes to account cart changes.
+
+## Scope and verification
+
+The repository contains a functional implementation of the storefront and mobile cart flows, but this documentation review did not execute builds, live synchronization or email delivery. Checkout is an order-submission flow; integrated payment processing is not established by the reviewed code. Production use requires further validation of order integrity, email abuse prevention and database policies.
+
+## Author
+
+Boluwatife Abiona
 
 ## Requirements
 
